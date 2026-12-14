@@ -20,7 +20,8 @@
   };
   const buzz = (p) => { try { navigator.vibrate && navigator.vibrate(p); } catch { } };
 
-  let settings = Object.assign({ difficulty: 'normal', rounds: 3 }, store.get(SET_KEY, {}));
+  let settings = Object.assign({ difficulty: 'normal', rounds: 3, fx: true, amb: true, muted: false }, store.get(SET_KEY, {}));
+  const sfx = new Proxy({}, { get: (_, k) => (...a) => { try { window.Sfx && window.Sfx[k] && window.Sfx[k](...a); } catch { } } });
   let S = null;          // Spielzustand
   let sel = null;        // gewählte Karten-ID
   let selTarget = null;  // gewähltes Feld
@@ -100,6 +101,7 @@
     const card = hand[idx];
     if (!targetsFor(card, S.track).includes(slot)) return false;
     const sc = scoreAt(S.track, slot);
+    const from = sourceRect(p, cardId);
     hand.splice(idx, 1);
     S.track[slot] = { card, by: p };
     addScore(p, sc.pts);
@@ -111,9 +113,8 @@
     if (sc.kind === 'center' || sc.kind === 'between') gaps = ` (${slot - sc.L}|${sc.R - slot})`;
     S.log = `<b>${who}</b> ${cardText(card)} → ${RANKS[slot]}: ${what}${gaps} <span class="pts${p === OPP ? ' o' : ''}">+${sc.pts}</span>`;
     render();
-    floater(slot, '+' + sc.pts, p === OPP ? 'gold' : '');
-    bumpScore(p);
-    buzz(sc.pts === 7 ? [30, 40, 70] : 18);
+    sfx.place(sc.pts, p === OPP);
+    animatePlay(slot, from, sc.pts, p);
     return true;
   }
 
@@ -130,8 +131,10 @@
     addScore(p, -SWAP_COST);
     S.swapped = true;
     const who = p === ME ? 'Du' : OPP_NAMES[S.difficulty];
-    S.log = `<b>${who}</b> tauscht ${p === ME ? cardText(old) : 'eine Karte'} <span class="pts" style="color:var(--red)">−${SWAP_COST}</span>`;
+    S.log = `<b>${who}</b> ${p === ME ? 'tauschst' : 'tauscht'} ${cardText(old)} <span class="neg">−${SWAP_COST}</span>`;
     render();
+    sfx.swap();
+    scoreFloater(p, '−' + SWAP_COST);
     bumpScore(p);
     return true;
   }
@@ -142,6 +145,7 @@
     refill(p);
     const who = p === ME ? 'Du' : OPP_NAMES[S.difficulty];
     S.log = `<b>${who}</b> ${p === ME ? 'ziehst' : 'zieht'} eine neue Hand. Zug vorbei.`;
+    sfx.shuffle();
   }
 
   function endTurn() {
@@ -150,6 +154,8 @@
     if (S.track.every(Boolean)) { endRound(); return; }
     S.turn = 1 - S.turn;
     S.swapped = false;
+    if (S.turn === ME) sfx.turn();
+    flashBanner();
     save(); render(); afterTurnStart();
   }
 
@@ -171,6 +177,7 @@
     save(); render();
     later(() => {
       if (last) return endGame();
+      sfx.roundEnd();
       modal(`
         <h2>Runde ${S.round} beendet</h2>
         ${resultTable()}
@@ -189,7 +196,7 @@
     S.turn = S.starter;
     S.swapped = false;
     S.log = S.turn === ME ? 'Neue Runde. Du beginnst.' : `Neue Runde. ${OPP_NAMES[S.difficulty]} beginnt.`;
-    closeModal(); save(); render(); afterTurnStart();
+    closeModal(); flashBanner(); save(); render(); afterTurnStart();
   }
 
   function endGame() {
@@ -197,15 +204,17 @@
     const [me, op] = S.scores;
     const stats = store.get(STATS_KEY, { w: 0, l: 0, d: 0, best: 0 });
     let title;
-    if (me > op) { stats.w++; title = 'Sieg'; buzz([40, 60, 40, 60, 120]); }
-    else if (me < op) { stats.l++; title = 'Niederlage'; }
-    else { stats.d++; title = 'Unentschieden'; }
+    let cls = '';
+    if (me > op) { stats.w++; title = 'Sieg'; cls = 'win'; buzz([40, 60, 40, 60, 120]); sfx.win(); }
+    else if (me < op) { stats.l++; title = 'Niederlage'; cls = 'lose'; sfx.lose(); }
+    else { stats.d++; title = 'Remis'; sfx.roundEnd(); }
     stats.best = Math.max(stats.best || 0, me);
     store.set(STATS_KEY, stats);
     store.del(SAVE_KEY);
     modal(`
       <h2>Duell beendet</h2>
-      <div class="big ${me > op ? 'win' : ''}">${title}</div>
+      <div class="big ${cls}">${title}</div>
+      <div class="sub">${me} : ${op} Punkte</div>
       ${resultTable()}
       <div class="row">
         <button class="btn" data-act="menu">Menü</button>
@@ -282,13 +291,31 @@
   }
 
   /* ---------------- Darstellung ---------------- */
+  const DIFF_LABEL = { easy: 'Leicht', normal: 'Normal', hard: 'Schwer' };
+  const suitSvg = (s, cls = '') => `<svg class="${cls}" viewBox="0 0 100 100"><use href="#suit-${s}"/></svg>`;
+  const starSvg = (cls = '') => `<svg class="${cls}" viewBox="0 0 100 100"><use href="#star"/></svg>`;
+
   function cardText(c) {
-    if (isJoker(c)) return '<span style="color:#c9a6ff">✦ Joker</span>';
-    return `${RANKS[c.r]}<span class="${RED_SUITS.includes(c.s) ? 's-red' : 's-cold'}">${SUITS[c.s]}</span>`;
+    if (isJoker(c)) return `${starSvg('ic')}<b style="color:#d9c4ff">Joker</b>`;
+    return `<b>${RANKS[c.r]}</b>${suitSvg(c.s, 'ic')}`;
   }
-  function cardFace(c) {
-    if (isJoker(c)) return '<span class="r">✦</span><span class="s" style="color:#c9a6ff;font-size:11px;letter-spacing:.2em">JOKER</span>';
-    return `<span class="r">${RANKS[c.r]}</span><span class="s ${RED_SUITS.includes(c.s) ? 's-red' : 's-cold'}">${SUITS[c.s]}</span>`;
+  function handCardHTML(c) {
+    if (isJoker(c)) {
+      return `<span class="face"><span class="fr"></span>
+        <span class="idx tl"><b>✦</b></span>
+        <span class="emblem"><span class="halo"></span>${starSvg()}</span>
+        <span class="jl">JOKER</span></span><span class="sheen"></span>`;
+    }
+    const r = RANKS[c.r], sv = suitSvg(c.s);
+    return `<span class="face"><span class="fr"></span>
+      <span class="idx tl"><b>${r}</b>${sv}</span>
+      <span class="emblem"><span class="halo"></span>${sv}</span>
+      <span class="idx br"><b>${r}</b>${sv}</span></span><span class="sheen"></span>`;
+  }
+  function tcardHTML(c, by) {
+    const own = by === ME ? 'by-me' : by === OPP ? 'by-opp' : '';
+    const inner = isJoker(c) ? starSvg() : `<span class="r">${RANKS[c.r]}</span>${suitSvg(c.s)}`;
+    return `<div class="tcard ${own}${isJoker(c) ? ' joker' : ''}"><div class="tf">${inner}</div>${by != null ? '<i class="own"></i>' : ''}</div>`;
   }
 
   function show(id) {
@@ -300,8 +327,20 @@
     labels.innerHTML = ''; track.innerHTML = '';
     for (let i = 0; i < 13; i++) {
       labels.appendChild(el('div', '', RANKS[i]));
-      const s = el('div', 'slot'); s.dataset.i = i;
+      const s = el('div', 'slot'); s.dataset.i = i; s.dataset.r = RANKS[i];
       track.appendChild(s);
+    }
+  }
+  function buildMotes() {
+    const m = $('#motes');
+    for (let i = 0; i < 18; i++) {
+      const d = el('i');
+      d.style.left = (Math.random() * 100) + '%';
+      d.style.animationDuration = (14 + Math.random() * 18) + 's';
+      d.style.animationDelay = (-Math.random() * 30) + 's';
+      d.style.setProperty('--drift', ((Math.random() - .5) * 120) + 'px');
+      const sz = 1.5 + Math.random() * 2.5; d.style.width = d.style.height = sz + 'px';
+      m.appendChild(d);
     }
   }
 
@@ -313,20 +352,33 @@
 
   function render() {
     if (!S) return;
-    $('#round-label').textContent = `Runde ${S.round}/${S.rounds}`;
-    $('#deck-label').textContent = `Stapel ${S.deck.length} · Ablage ${S.discard.length}`;
+    $('#round-label').textContent = `${S.round}/${S.rounds}`;
     $('#opp-name').textContent = OPP_NAMES[S.difficulty];
+    $('#opp-sub').textContent = `KI · ${DIFF_LABEL[S.difficulty]}`;
+    $('#opp-sigil').setAttribute('href', `#sigil-${S.difficulty}`);
     $('#me-score').textContent = S.scores[ME];
     $('#opp-score').textContent = S.scores[OPP];
-    $('#me-bar').classList.toggle('active', S.turn === ME);
-    $('#opp-bar').classList.toggle('active', S.turn === OPP);
-    const banner = $('#turn-banner');
-    banner.textContent = S.turn === ME ? 'Dein Zug' : `${OPP_NAMES[S.difficulty]} am Zug`;
-    banner.classList.toggle('opp', S.turn === OPP);
+    $('#me-bar').classList.toggle('active', S.turn === ME && !S.roundOver);
+    $('#opp-bar').classList.toggle('active', S.turn === OPP && !S.roundOver);
+    $('#turn-text').textContent = S.roundOver ? 'Runde beendet' : S.turn === ME ? 'Dein Zug' : `${OPP_NAMES[S.difficulty]} am Zug`;
+    $('#turn-banner').classList.toggle('opp', S.turn === OPP);
+
+    // Stapel & Ablage
+    $('#deck-count').textContent = S.deck.length;
+    $('#deck-pile').classList.toggle('empty', !S.deck.length);
+    $('#discard-count').textContent = S.discard.length;
+    const top = S.discard[S.discard.length - 1];
+    $('#discard-top').innerHTML = top ? tcardHTML(top, null) : '';
 
     // Gegnerhand
     const oh = $('#opp-hand'); oh.innerHTML = '';
-    S.hands[OPP].forEach(() => oh.appendChild(el('div', 'back')));
+    const n = S.hands[OPP].length;
+    S.hands[OPP].forEach((_, i) => {
+      const b = el('div', 'cback');
+      const k = i - (n - 1) / 2;
+      b.style.setProperty('--i', k); b.style.setProperty('--a', Math.abs(k));
+      oh.appendChild(b);
+    });
 
     // Leiste
     const targets = currentTargets();
@@ -336,35 +388,54 @@
       selTarget = best ? best.i : null;
     }
     const focus = previews.find((p) => p.i === selTarget);
+    document.querySelectorAll('#track-labels div').forEach((d, i) => d.classList.toggle('hot', targets.includes(i)));
     document.querySelectorAll('#track .slot').forEach((s, i) => {
       const t = S.track[i];
-      s.className = 'slot'; s.innerHTML = '';
+      const key = t ? 'c' + t.card.id : 'e';
+      if (s.dataset.k !== key) { s.innerHTML = t ? tcardHTML(t.card, t.by) : ''; s.dataset.k = key; s.style.zIndex = ''; }
+      s.querySelectorAll('.preview').forEach((x) => x.remove());
+      s.className = 'slot';
       if (t) {
-        const tc = el('div', `tcard ${t.by === ME ? 'by-me' : 'by-opp'}${isJoker(t.card) ? ' joker' : ''}${fresh === i ? ' fresh' : ''}`,
-          isJoker(t.card) ? '<span class="r">✦</span>' : `<span class="r">${RANKS[t.card.r]}</span><span class="s ${RED_SUITS.includes(t.card.s) ? 's-red' : 's-cold'}">${SUITS[t.card.s]}</span>`);
-        s.appendChild(tc);
+        s.classList.add('filled');
         if (focus && (focus.L === i || focus.R === i)) s.classList.add('neighbor');
       }
       const pv = previews.find((p) => p.i === i);
       if (pv) {
         s.classList.add('target');
+        if (pv.pts === 7) s.classList.add('p7');
         if (i === selTarget) s.classList.add('best');
         s.appendChild(el('div', 'preview', '+' + pv.pts));
       }
     });
-    fresh = null;
     renderRail(focus);
 
     // Hand
-    const hand = $('#hand'); hand.innerHTML = '';
+    const hand = $('#hand');
     hand.classList.toggle('locked', !myTurn());
-    S.hands[ME].slice().sort((a, b) => (a.r === -1 ? 99 : a.r) - (b.r === -1 ? 99 : b.r)).forEach((c) => {
+    const cardCls = (c) => {
       const ok = targetsFor(c, S.track).length > 0;
-      const b = el('button', `card${isJoker(c) ? ' joker' : ''}${sel === c.id ? ' sel' : ''}${ok ? '' : ' dead'}${newCards.has(c.id) ? ' new' : ''}`, cardFace(c));
-      b.dataset.id = c.id;
-      b.setAttribute('aria-label', isJoker(c) ? 'Joker' : RANKS[c.r]);
-      hand.appendChild(b);
-    });
+      const col = isJoker(c) ? '' : RED_SUITS.includes(c.s) ? ' red' : ' ice';
+      return `card${col}${isJoker(c) ? ' joker' : ''}${sel === c.id ? ' sel' : ''}${ok ? '' : ' dead'}`;
+    };
+    const sorted = S.hands[ME].slice().sort((a, b) => (a.r === -1 ? 99 : a.r) - (b.r === -1 ? 99 : b.r));
+    const hkey = sorted.map((c) => c.id).join(',');
+    if (hand.dataset.k !== hkey) {
+      hand.innerHTML = ''; hand.dataset.k = hkey;
+      const dealt = [];
+      sorted.forEach((c) => {
+        const b = el('button', cardCls(c) + (newCards.has(c.id) ? ' new' : ''), handCardHTML(c));
+        b.dataset.id = c.id;
+        b.setAttribute('aria-label', isJoker(c) ? 'Joker' : RANKS[c.r]);
+        hand.appendChild(b);
+        if (newCards.has(c.id)) dealt.push(b);
+      });
+      if (dealt.length) animateDeal(dealt);
+    } else {
+      sorted.forEach((c) => {
+        const b = hand.querySelector(`[data-id="${c.id}"]`);
+        if (b) b.className = cardCls(c) + (b.classList.contains('new') ? ' new' : '');
+      });
+    }
     newCards.clear();
 
     // Log & Hinweise
@@ -377,7 +448,7 @@
     else if (!mine) hint = 'Warte auf den Gegner …';
     else if (!playable) hint = 'Keine Karte passt. Neu ziehen oder tauschen.';
     else if (sel == null) hint = 'Wähle eine Karte.';
-    else hint = targets.length ? 'Tippe ein leuchtendes Feld.' : 'Dieses Feld ist belegt.';
+    else hint = targets.length ? 'Tippe ein leuchtendes Feld.' : 'Feld belegt. Tauschen?';
     $('#hint').textContent = hint;
 
     $('#btn-play').disabled = !mine || sel == null || selTarget == null;
@@ -393,34 +464,129 @@
     const center = (i) => { const r = slots[i].getBoundingClientRect(); return r.left - base + r.width / 2; };
     const eq = focus.kind === 'center';
     [[focus.L, focus.i], [focus.i, focus.R]].forEach(([a, b]) => {
-      const seg = el('div', 'rail-seg' + (eq ? ' eq' : ''));
+      const seg = el('div', 'rail-seg' + (eq ? ' eq' : ''), `<span>${b - a}</span>`);
       const x1 = center(a), x2 = center(b);
-      seg.style.left = (x1 + 4) + 'px'; seg.style.width = Math.max(0, x2 - x1 - 8) + 'px';
-      seg.dataset.d = b - a;
+      seg.style.left = (x1 + 3) + 'px'; seg.style.width = Math.max(0, x2 - x1 - 6) + 'px';
       rail.appendChild(seg);
     });
   }
 
+  /* ---------------- Animationen & Effekte ---------------- */
+  const centerOf = (r) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+
+  function sourceRect(p, cardId) {
+    const n = p === ME ? document.querySelector(`#hand .card[data-id="${cardId}"]`) : $('#opp-hand');
+    return n ? n.getBoundingClientRect() : null;
+  }
+
+  function animatePlay(slot, from, pts, p) {
+    const s = document.querySelectorAll('#track .slot')[slot];
+    const tc = s && s.querySelector('.tcard');
+    const impact = () => {
+      if (!s.isConnected) return;
+      s.style.zIndex = '';
+      const t = s.querySelector('.tcard'); if (t) t.classList.add('landed');
+      const c = centerOf(s.getBoundingClientRect());
+      const color = p === OPP ? '#f6e0a6' : '#5fe0d2';
+      sparks(c.x, c.y, 6 + pts * 3, color, pts === 7 ? 130 : 70);
+      if (pts === 7) { shock(c.x, c.y, color); flashAt(c.x, c.y, p); }
+      floater(slot, '+' + pts, (p === OPP ? 'gold' : '') + (pts === 7 ? ' big' : ''));
+      bumpScore(p);
+      buzz(pts === 7 ? [30, 40, 70] : 15);
+    };
+    if (!tc || !from || !tc.animate) { if (s) impact(); return; }
+    const to = tc.getBoundingClientRect();
+    const a = centerOf(from), b = centerOf(to);
+    const sc = Math.max(0.5, Math.min(3, from.width / to.width));
+    s.style.zIndex = 30;
+    const startScale = p === ME ? sc : 0.6;
+    tc.animate([
+      { transform: `translate(${a.x - b.x}px, ${a.y - b.y}px) scale(${startScale}) rotate(${p === ME ? -8 : 12}deg)`, opacity: p === ME ? 1 : 0.3 },
+      { transform: 'translate(0, -14px) scale(1.35)', opacity: 1, offset: 0.75 },
+      { transform: 'none', opacity: 1 }
+    ], { duration: 380, easing: 'cubic-bezier(.3,.6,.3,1)' });
+    setTimeout(impact, 370);
+  }
+
+  function animateDeal(cards) {
+    const pile = $('#deck-pile .pile-stack');
+    if (!pile || !cards[0].animate) return;
+    const a = centerOf(pile.getBoundingClientRect());
+    cards.forEach((c, i) => {
+      const b = centerOf(c.getBoundingClientRect());
+      c.animate([
+        { transform: `translate(${a.x - b.x}px, ${a.y - b.y}px) scale(.45) rotate(-20deg)`, opacity: 0 },
+        { opacity: 1, offset: 0.3 },
+        { transform: 'none', opacity: 1 }
+      ], { duration: 420, delay: 120 + i * 70, easing: 'cubic-bezier(.2,.8,.3,1)', fill: 'backwards' });
+      setTimeout(() => sfx.deal(), 120 + i * 70);
+    });
+  }
+
+  function sparks(x, y, n, color, dist) {
+    for (let i = 0; i < n; i++) {
+      const sp = el('div', 'spark');
+      const ang = Math.random() * Math.PI * 2, d = dist * (0.4 + Math.random() * 0.8);
+      sp.style.left = x + 'px'; sp.style.top = y + 'px';
+      sp.style.setProperty('--dx', Math.cos(ang) * d + 'px');
+      sp.style.setProperty('--dy', Math.sin(ang) * d + 'px');
+      sp.style.setProperty('--t', (0.5 + Math.random() * 0.5) + 's');
+      sp.style.setProperty('--c', Math.random() < 0.7 ? color : '#ffffff');
+      document.body.appendChild(sp);
+      setTimeout(() => sp.remove(), 1100);
+    }
+  }
+  function shock(x, y, color) {
+    const r = el('div', 'shock');
+    r.style.left = x + 'px'; r.style.top = y + 'px'; r.style.setProperty('--c', color);
+    document.body.appendChild(r); setTimeout(() => r.remove(), 800);
+  }
+  function flashAt(x, y, p) {
+    const f = el('div', 'flash');
+    f.style.setProperty('--x', x + 'px'); f.style.setProperty('--y', y + 'px');
+    if (p === OPP) f.style.background = `radial-gradient(circle at ${x}px ${y}px, rgba(246,224,166,.28), transparent 55%)`;
+    document.body.appendChild(f); setTimeout(() => f.remove(), 700);
+  }
   function floater(slot, text, cls) {
     const s = document.querySelectorAll('#track .slot')[slot];
     if (!s) return;
     const r = s.getBoundingClientRect();
     const f = el('div', 'floater ' + (cls || ''), text);
     f.style.left = (r.left + r.width / 2) + 'px';
-    f.style.top = (r.top - 36) + 'px';
+    f.style.top = (r.top - 44) + 'px';
     document.body.appendChild(f);
-    setTimeout(() => f.remove(), 1200);
+    setTimeout(() => f.remove(), 1300);
+  }
+  function scoreFloater(p, text) {
+    const n = $(p === ME ? '#me-score' : '#opp-score');
+    const r = n.getBoundingClientRect();
+    const f = el('div', 'floater neg', text);
+    f.style.left = (r.left + r.width / 2) + 'px'; f.style.top = (r.top - 10) + 'px';
+    document.body.appendChild(f); setTimeout(() => f.remove(), 1300);
   }
   function bumpScore(p) {
     const n = $(p === ME ? '#me-score' : '#opp-score');
     n.classList.remove('bump'); void n.offsetWidth; n.classList.add('bump');
   }
+  function flashBanner() {
+    const b = $('#turn-banner');
+    b.classList.remove('pop-in'); void b.offsetWidth; b.classList.add('pop-in');
+  }
 
   function modal(html) {
-    $('#modal').innerHTML = html;
+    $('#modal').innerHTML = '<span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>' + html;
     $('#overlay').hidden = false;
   }
   function closeModal() { $('#overlay').hidden = true; }
+
+  /* ---------------- Klang ---------------- */
+  function applySound() {
+    if (window.Sfx) {
+      Sfx.setFx(settings.fx && !settings.muted);
+      Sfx.setAmbient(settings.amb && !settings.muted);
+    }
+    document.body.classList.toggle('muted', settings.muted || (!settings.fx && !settings.amb));
+  }
 
   /* ---------------- Speichern ---------------- */
   function save() { if (S && !S.over) store.set(SAVE_KEY, S); }
@@ -428,9 +594,10 @@
   function renderMenu() {
     document.querySelectorAll('#difficulty button').forEach((b) => b.classList.toggle('on', b.dataset.d === settings.difficulty));
     document.querySelectorAll('#rounds button').forEach((b) => b.classList.toggle('on', +b.dataset.r === settings.rounds));
+    document.querySelectorAll('#sound-opts button').forEach((b) => b.classList.toggle('on', !settings.muted && !!settings[b.dataset.s]));
     $('#btn-continue').hidden = !store.get(SAVE_KEY, null);
     const st = store.get(STATS_KEY, null);
-    $('#stats').innerHTML = st ? `Siege <b>${st.w}</b> · Niederlagen <b>${st.l}</b>${st.d ? ` · Remis <b>${st.d}</b>` : ''} · Rekord <b>${st.best}</b> Pkt` : '';
+    $('#stats').innerHTML = st ? `Siege <b>${st.w}</b> · Niederlagen <b>${st.l}</b>${st.d ? ` · Remis <b>${st.d}</b>` : ''} · Rekord <b>${st.best}</b>` : '';
   }
 
   /* ---------------- Eingaben ---------------- */
@@ -438,20 +605,29 @@
     if (!myTurn()) return;
     const card = S.hands[ME].find((c) => c.id === id);
     if (!card) return;
-    if (sel === id) {
-      // zweites Antippen: direkt legen
-      if (selTarget != null) return doMyPlay(selTarget);
-    }
+    if (sel === id && selTarget != null) return doMyPlay(selTarget);
     sel = id; selTarget = null;
+    sfx.select();
     render();
   }
   function doMyPlay(slot) {
     if (sel == null || !myTurn()) return;
-    if (play(ME, sel, slot)) {
-      sel = selTarget = null; busy = true; save(); render();
-      later(() => { busy = false; endTurn(); }, 450);
-    }
+    const id = sel;
+    sel = selTarget = null; busy = true;
+    if (play(ME, id, slot)) {
+      save();
+      later(() => { busy = false; endTurn(); }, 520);
+    } else { busy = false; render(); }
   }
+
+  // Audio darf erst nach einer Berührung starten (iOS/Android)
+  const unlockAudio = () => { if (window.Sfx) { Sfx.unlock(); applySound(); } };
+  document.addEventListener('pointerdown', unlockAudio, { passive: true });
+  document.addEventListener('touchend', unlockAudio, { passive: true });
+
+  document.addEventListener('click', (e) => {
+    if (e.target.closest('.btn, .seg button, .icon-btn')) sfx.tap();
+  }, true);
 
   $('#hand').addEventListener('click', (e) => {
     const b = e.target.closest('.card'); if (!b) return;
@@ -460,9 +636,10 @@
   $('#track').addEventListener('click', (e) => {
     const s = e.target.closest('.slot'); if (!s) return;
     const i = +s.dataset.i;
-    if (!currentTargets().includes(i)) return;
-    if (selTarget === i || currentTargets().length === 1) doMyPlay(i);
-    else { selTarget = i; render(); }
+    const tg = currentTargets();
+    if (!tg.includes(i)) { if (sel != null && myTurn()) sfx.invalid(); return; }
+    if (selTarget === i || tg.length === 1) doMyPlay(i);
+    else { selTarget = i; sfx.select(); render(); }
   });
   $('#btn-play').addEventListener('click', () => { if (selTarget != null) doMyPlay(selTarget); });
   $('#btn-swap').addEventListener('click', () => {
@@ -476,13 +653,13 @@
 
   $('#btn-new').addEventListener('click', () => {
     if (store.get(SAVE_KEY, null) && !confirm('Laufendes Duell verwerfen und neu starten?')) return;
-    newGame();
+    newGame(); flashBanner();
   });
   $('#btn-continue').addEventListener('click', () => {
     S = store.get(SAVE_KEY, null);
     if (!S) return renderMenu();
     sel = selTarget = null; busy = false; token++;
-    show('game'); render();
+    show('game'); render(); flashBanner();
     if (S.roundOver || S.track.every(Boolean)) endRound(); else afterTurnStart();
   });
   $('#difficulty').addEventListener('click', (e) => {
@@ -493,6 +670,18 @@
     const b = e.target.closest('button'); if (!b) return;
     settings.rounds = +b.dataset.r; store.set(SET_KEY, settings); renderMenu();
   });
+  $('#sound-opts').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    const k = b.dataset.s;
+    if (settings.muted) { settings.muted = false; settings.fx = settings.amb = false; }
+    settings[k] = !settings[k];
+    store.set(SET_KEY, settings); unlockAudio(); renderMenu();
+  });
+  $('#btn-sound').addEventListener('click', () => {
+    settings.muted = !settings.muted;
+    if (!settings.muted && !settings.fx && !settings.amb) settings.fx = settings.amb = true;
+    store.set(SET_KEY, settings); applySound();
+  });
   const openRules = () => { $('#rules').hidden = false; };
   $('#btn-rules').addEventListener('click', openRules);
   $('#btn-help').addEventListener('click', openRules);
@@ -501,9 +690,9 @@
     modal(`
       <h2>Pause</h2>
       <div class="sub">Das Duell wird automatisch gespeichert.</div>
-      <button class="btn primary" data-act="resume">Weiterspielen</button>
-      <button class="btn" data-act="menu">Zum Menü</button>
-      <button class="btn ghost" data-act="forfeit">Aufgeben</button>`);
+      <button class="btn primary" data-act="resume"><span>Weiterspielen</span></button>
+      <button class="btn" data-act="menu"><span>Zum Menü</span></button>
+      <button class="btn ghost" data-act="forfeit"><span>Aufgeben</span></button>`);
   });
   $('#overlay').addEventListener('click', (e) => {
     const b = e.target.closest('[data-act]'); if (!b) return;
@@ -519,11 +708,15 @@
     }
   });
   window.addEventListener('resize', () => { if (S) render(); });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { save(); sfx.suspend(); } else sfx.resume();
+  });
 
   /* ---------------- Start ---------------- */
   buildTrack();
+  buildMotes();
   renderMenu();
+  applySound();
   if (!store.get('v13-seen-rules', false)) openRules();
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
