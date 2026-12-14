@@ -17,6 +17,10 @@ Seite im Handy-Browser öffnen, dann:
 - **Tauschen** kostet 2 Punkte, einmal pro Zug. **Neu ziehen** geht nur, wenn keine Karte passt, und beendet den Zug.
 - Ist die Leiste voll, endet die Runde. Nach 1, 3 oder 5 Runden gewinnt die höhere Gesamtpunktzahl.
 
+## Klang
+
+Alle Klänge entstehen live im Browser über die Web Audio API, es gibt keine Audiodateien. Im Menü lassen sich „Effekte“ und „Atmosphäre“ (leiser Hintergrund-Drone) getrennt schalten, im Spiel schaltet das Lautsprecher-Symbol alles stumm. Auf dem iPhone muss der Stummschalter an der Seite aus sein.
+
 ## Technik
 
-Reines HTML, CSS und JavaScript, ohne Build-Schritt. `sw.js` cached alle Dateien für den Offline-Betrieb, `manifest.webmanifest` liefert Name und Icons für die Installation. Spielstand und Statistik liegen im `localStorage` des Geräts.
+Reines HTML, CSS und JavaScript, ohne Build-Schritt. Schrift: Rajdhani (SIL Open Font License, siehe `fonts/OFL.txt`), lokal eingebunden. `sw.js` cached alle Dateien für den Offline-Betrieb, `manifest.webmanifest` liefert Name und Icons für die Installation. Spielstand und Statistik liegen im `localStorage` des Geräts.
