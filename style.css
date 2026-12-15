@@ -32,6 +32,7 @@ body { touch-action: manipulation; user-select: none; -webkit-user-select: none;
 button { font: inherit; color: inherit; cursor: pointer; }
 [hidden] { display: none !important; }
 svg.defs { position: absolute; width: 0; height: 0; overflow: hidden; }
+.vh { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; overflow: hidden; }
 
 /* =========================================================
    Hintergrund
@@ -410,3 +411,25 @@ body.muted .icon-btn .snd-off { display: block; stroke: var(--muted); }
 @media (prefers-reduced-motion: reduce) {
   .bg-ring, .logo-ring, .motes, .track::after { animation: none !important; display: none; }
 }
+
+/* =========================================================
+   Eigene Musik
+   ========================================================= */
+.music-box { display: flex; flex-direction: column; gap: 8px; }
+.music-row { display: flex; gap: 6px; }
+.music-pick { flex: 1; min-height: 42px; font-size: 13px; letter-spacing: .06em; text-transform: none; justify-content: flex-start; padding: 0 12px; }
+.music-pick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.music-box.has .music-pick { color: #e3fffb; }
+.music-box.has .music-pick svg { stroke: var(--teal); }
+.vol { display: flex; align-items: center; gap: 10px; font-size: 11px; letter-spacing: .2em; text-transform: uppercase; color: var(--muted); }
+.music-box:not(.has) .vol { display: none; }
+.vol input { flex: 1; accent-color: var(--teal); height: 28px; }
+.music-note { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.35; font-weight: 500; }
+.music-box.has .music-note { display: none; }
+
+/* Aufgedeckte KI-Hand */
+.reveal { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 10px; border: 1px dashed rgba(214,180,106,.25); background: rgba(0,0,0,.2); }
+.reveal-h { font-size: 11px; letter-spacing: .18em; text-transform: uppercase; color: var(--muted); text-align: center; }
+.reveal-cards { display: flex; gap: 6px; }
+.reveal-cards .tcard { position: relative; inset: auto; width: 34px; height: 50px; --slot-w: 34px; }
+.reveal .muted { color: var(--muted); font-size: 13px; }
