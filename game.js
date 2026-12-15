@@ -5,8 +5,8 @@
   const RANKS = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'B', 'D', 'K'];
   const SUITS = ['♠︎', '♥︎', '♦︎', '♣︎'];
   const RED_SUITS = [1, 2];
-  const HAND_SIZE = 5;
-  const SWAP_COST = 2;
+  const HAND_SIZE = 4;
+  const SWAP_COST = 1;
   const ME = 0, OPP = 1;
   const SAVE_KEY = 'v13-save', SET_KEY = 'v13-settings', STATS_KEY = 'v13-stats';
   const OPP_NAMES = { easy: 'REKRUT', normal: 'WÄCHTER', hard: 'ARCHON' };
@@ -20,7 +20,8 @@
   };
   const buzz = (p) => { try { navigator.vibrate && navigator.vibrate(p); } catch { } };
 
-  let settings = Object.assign({ difficulty: 'normal', rounds: 3, fx: true, amb: true, muted: false }, store.get(SET_KEY, {}));
+  let settings = Object.assign({ difficulty: 'normal', rounds: 3, fx: true, music: true, musicVol: 0.6, muted: false }, store.get(SET_KEY, {}));
+  delete settings.amb;
   const sfx = new Proxy({}, { get: (_, k) => (...a) => { try { window.Sfx && window.Sfx[k] && window.Sfx[k](...a); } catch { } } });
   let S = null;          // Spielzustand
   let sel = null;        // gewählte Karten-ID
@@ -81,7 +82,7 @@
     S = {
       deck: makeDeck(), discard: [], track: Array(13).fill(null), hands: [[], []],
       scores: [0, 0], roundScores: [], round: 1, rounds: settings.rounds,
-      difficulty: settings.difficulty, turn: ME, starter: ME, swapped: false, log: '', over: false
+      difficulty: settings.difficulty, turn: ME, starter: ME, swapped: false, log: '', over: false, redraws: [[0, 0]]
     };
     S.roundScores.push([0, 0]);
     refill(ME); refill(OPP);
@@ -143,6 +144,8 @@
     S.discard.push(...S.hands[p]);
     S.hands[p] = [];
     refill(p);
+    if (!S.redraws) S.redraws = S.roundScores.map(() => [0, 0]);
+    S.redraws[S.round - 1][p]++;
     const who = p === ME ? 'Du' : OPP_NAMES[S.difficulty];
     S.log = `<b>${who}</b> ${p === ME ? 'ziehst' : 'zieht'} eine neue Hand. Zug vorbei.`;
     sfx.shuffle();
@@ -182,6 +185,7 @@
         <h2>Runde ${S.round} beendet</h2>
         ${resultTable()}
         <div class="sub">${rs[0] > rs[1] ? 'Runde an dich' : rs[0] < rs[1] ? 'Runde an ' + OPP_NAMES[S.difficulty] : 'Runde unentschieden'}</div>
+        ${fairnessBlock()}
         <button class="btn primary" data-act="next">Nächste Runde</button>`);
     }, 900);
   }
@@ -191,6 +195,7 @@
     S.roundOver = false;
     S.round++;
     S.roundScores.push([0, 0]);
+    if (!S.redraws) S.redraws = S.roundScores.map(() => [0, 0]); else S.redraws.push([0, 0]);
     S.track = Array(13).fill(null);
     S.starter = 1 - S.starter;
     S.turn = S.starter;
@@ -216,10 +221,22 @@
       <div class="big ${cls}">${title}</div>
       <div class="sub">${me} : ${op} Punkte</div>
       ${resultTable()}
+      ${fairnessBlock()}
       <div class="row">
         <button class="btn" data-act="menu">Menü</button>
         <button class="btn primary" data-act="again">Revanche</button>
       </div>`);
+  }
+
+  // Deckt die KI-Hand auf und zeigt, wie oft jede Seite festhing
+  function fairnessBlock() {
+    const rd = (S.redraws && S.redraws[S.round - 1]) || [0, 0];
+    const cards = S.hands[OPP].map((c) => tcardHTML(c, null)).join('');
+    return `<div class="reveal">
+      <div class="reveal-h">Hand von ${OPP_NAMES[S.difficulty]}</div>
+      <div class="reveal-cards">${cards || '<span class="muted">leer</span>'}</div>
+      <div class="reveal-h">Neu gezogen diese Runde: Du ${rd[0]}× · ${OPP_NAMES[S.difficulty]} ${rd[1]}×</div>
+    </div>`;
   }
 
   function resultTable() {
@@ -245,7 +262,7 @@
   }
   function evaluate(move, level) {
     let v = move.pts;
-    if (isJoker(move.card)) v -= level === 'hard' ? (move.pts === 7 ? 0 : 2.5) : 1.2;
+    if (isJoker(move.card)) v -= level === 'hard' ? (move.pts === 7 ? 0 : 2.5) : 0.5;
     if (level === 'hard') v -= 0.45 * threatAfter(S.track, move.slot);
     return v + Math.random() * 0.05;
   }
@@ -583,9 +600,45 @@
   function applySound() {
     if (window.Sfx) {
       Sfx.setFx(settings.fx && !settings.muted);
-      Sfx.setAmbient(settings.amb && !settings.muted);
+      Sfx.setMusicVolume(settings.musicVol);
+      Sfx.setMusic(settings.music && !settings.muted);
     }
-    document.body.classList.toggle('muted', settings.muted || (!settings.fx && !settings.amb));
+    document.body.classList.toggle('muted', settings.muted || (!settings.fx && !settings.music));
+  }
+
+  /* ---------------- Eigene Musik (nur lokal auf dem Gerät) ---------------- */
+  const idb = {
+    open() {
+      return new Promise((res, rej) => {
+        const r = indexedDB.open('vektor13', 1);
+        r.onupgradeneeded = () => r.result.createObjectStore('kv');
+        r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+      });
+    },
+    async run(mode, fn) {
+      const db = await this.open();
+      return new Promise((res, rej) => {
+        const tx = db.transaction('kv', mode), q = fn(tx.objectStore('kv'));
+        tx.oncomplete = () => res(q && q.result); tx.onerror = () => rej(tx.error);
+      });
+    },
+    get(k) { return this.run('readonly', (s) => s.get(k)); },
+    set(k, v) { return this.run('readwrite', (s) => s.put(v, k)); },
+    del(k) { return this.run('readwrite', (s) => s.delete(k)); }
+  };
+  let musicName = '';
+  function renderMusic() {
+    $('#music-name').textContent = musicName || 'Musikdatei wählen';
+    $('#music-clear').hidden = !musicName;
+    $('#music-vol').value = settings.musicVol;
+    $('#music-box').classList.toggle('has', !!musicName);
+  }
+  async function loadStoredMusic() {
+    try {
+      const m = await idb.get('music');
+      if (m && m.blob) { musicName = m.name; window.Sfx && Sfx.setMusicSource(m.blob); }
+    } catch { /* privater Modus o. ä. */ }
+    renderMusic(); applySound();
   }
 
   /* ---------------- Speichern ---------------- */
@@ -673,15 +726,36 @@
   $('#sound-opts').addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
     const k = b.dataset.s;
-    if (settings.muted) { settings.muted = false; settings.fx = settings.amb = false; }
+    if (settings.muted) { settings.muted = false; settings.fx = settings.music = false; }
     settings[k] = !settings[k];
     store.set(SET_KEY, settings); unlockAudio(); renderMenu();
   });
   $('#btn-sound').addEventListener('click', () => {
     settings.muted = !settings.muted;
-    if (!settings.muted && !settings.fx && !settings.amb) settings.fx = settings.amb = true;
+    if (!settings.muted && !settings.fx && !settings.music) settings.fx = settings.music = true;
     store.set(SET_KEY, settings); applySound();
   });
+  $('#music-pick').addEventListener('click', () => $('#music-file').click());
+  $('#music-file').addEventListener('change', async (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    musicName = f.name.replace(/\.[^.]+$/, '');
+    if (window.Sfx) { Sfx.unlock(); Sfx.setMusicSource(f); }
+    settings.music = true; settings.muted = false; store.set(SET_KEY, settings);
+    renderMusic(); renderMenu(); applySound();
+    try { await idb.set('music', { blob: f, name: musicName }); } catch { $('#music-note').textContent = 'Konnte nicht gespeichert werden, läuft nur bis zum Schließen.'; }
+  });
+  $('#music-clear').addEventListener('click', async () => {
+    musicName = ''; window.Sfx && Sfx.setMusicSource(null);
+    try { await idb.del('music'); } catch { }
+    renderMusic(); applySound();
+  });
+  $('#music-vol').addEventListener('input', (e) => {
+    settings.musicVol = +e.target.value; store.set(SET_KEY, settings);
+    window.Sfx && Sfx.setMusicVolume(settings.musicVol);
+  });
+
   const openRules = () => { $('#rules').hidden = false; };
   $('#btn-rules').addEventListener('click', openRules);
   $('#btn-help').addEventListener('click', openRules);
@@ -717,6 +791,7 @@
   buildMotes();
   renderMenu();
   applySound();
+  loadStoredMusic();
   if (!store.get('v13-seen-rules', false)) openRules();
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {

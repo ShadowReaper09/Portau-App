@@ -1,8 +1,15 @@
 /* VEKTOR·13 – synthetischer Sound (Web Audio, keine Audiodateien) */
 window.Sfx = (() => {
   'use strict';
-  let ctx = null, master, fxBus, reverb, ambGain, ambNodes = null;
-  let fxOn = true, ambOn = true;
+  let ctx = null, master, fxBus, reverb;
+  let fxOn = true;
+
+  // Hintergrundmusik: eine vom Nutzer gewählte Datei, nur lokal
+  const music = new Audio();
+  music.loop = true; music.preload = 'auto'; music.volume = 0.6;
+  music.setAttribute('playsinline', '');
+  let musicUrl = null, musicWanted = false;
+  const playMusic = () => { if (musicWanted && musicUrl && music.paused) music.play().catch(() => { }); };
 
   // D-Dorisch, schwebend und etwas fremd
   const N = { D3: 146.83, A3: 220, C4: 261.63, D4: 293.66, E4: 329.63, F4: 349.23, G4: 392, A4: 440, B4: 493.88,
@@ -31,11 +38,11 @@ window.Sfx = (() => {
     reverb = ctx.createConvolver(); reverb.buffer = impulse(2.4, 3);
     const wet = ctx.createGain(); wet.gain.value = 0.35;
     reverb.connect(wet).connect(fxBus);
-    ambGain = ctx.createGain(); ambGain.gain.value = 0; ambGain.connect(master);
     return true;
   }
 
   function unlock() {
+    playMusic();
     if (!init()) return;
     if (ctx.state === 'suspended') ctx.resume();
     // iOS: stummer Puffer schaltet Audio frei
@@ -139,33 +146,17 @@ window.Sfx = (() => {
     },
 
     setFx(on) { fxOn = on; if (fxBus) fxBus.gain.value = on ? 1 : 0; },
-    setAmbient(on) { ambOn = on; if (!ctx) return; on ? startAmbient() : stopAmbient(); },
-    suspend() { if (ctx && ctx.state === 'running') ctx.suspend(); },
-    resume() { if (ctx && ctx.state === 'suspended') ctx.resume(); }
+    setMusicSource(blob) {
+      if (musicUrl) URL.revokeObjectURL(musicUrl);
+      musicUrl = blob ? URL.createObjectURL(blob) : null;
+      if (musicUrl) { music.src = musicUrl; playMusic(); } else { music.pause(); music.removeAttribute('src'); }
+    },
+    setMusic(on) { musicWanted = on; on ? playMusic() : music.pause(); },
+    setMusicVolume(v) { music.volume = Math.max(0, Math.min(1, v)); },
+    get musicPlaying() { return !music.paused; },
+    suspend() { if (ctx && ctx.state === 'running') ctx.suspend(); music.pause(); },
+    resume() { if (ctx && ctx.state === 'suspended') ctx.resume(); playMusic(); }
   };
-
-  /* ---------- Atmosphäre: leiser Drone ---------- */
-  function startAmbient() {
-    if (!ctx || ambNodes) { if (ambGain) ambGain.gain.setTargetAtTime(0.05, ctx.currentTime, 1.5); return; }
-    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 420; lp.Q.value = 2;
-    const lfo = ctx.createOscillator(), lfoG = ctx.createGain();
-    lfo.frequency.value = 0.05; lfoG.gain.value = 220; lfo.connect(lfoG).connect(lp.frequency);
-    const oscs = [[73.42, -6, 'sawtooth'], [73.42, 7, 'sawtooth'], [110, 0, 'triangle'], [146.83, 3, 'sine'], [220, -4, 'sine']].map(([f, d, type]) => {
-      const o = ctx.createOscillator(); o.type = type; o.frequency.value = f; o.detune.value = d;
-      const g = ctx.createGain(); g.gain.value = type === 'sawtooth' ? 0.18 : 0.25;
-      o.connect(g).connect(lp); o.start(); return o;
-    });
-    const w = ctx.createGain(); w.gain.value = 0.5;
-    lp.connect(ambGain); ambGain.connect(w).connect(reverb);
-    lfo.start();
-    ambNodes = { oscs, lfo };
-    ambGain.gain.setValueAtTime(0, ctx.currentTime);
-    ambGain.gain.setTargetAtTime(0.05, ctx.currentTime, 2);
-  }
-  function stopAmbient() {
-    if (!ctx || !ambNodes) return;
-    ambGain.gain.setTargetAtTime(0, ctx.currentTime, 0.4);
-  }
 
   return api;
 })();

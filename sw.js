@@ -1,4 +1,4 @@
-const CACHE = 'vektor13-v2';
+const CACHE = 'vektor13-v3';
 const ASSETS = [
   './', 'index.html', 'style.css', 'game.js', 'audio.js', 'manifest.webmanifest',
   'fonts/rajdhani-500.woff2', 'fonts/rajdhani-600.woff2', 'fonts/rajdhani-700.woff2',
