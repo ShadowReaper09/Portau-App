@@ -19,7 +19,7 @@ Seite im Handy-Browser öffnen, dann:
 
 ## Klang
 
-Alle Effektklänge entstehen live im Browser über die Web Audio API, es gibt keine Audiodateien im Repository. Als Hintergrundmusik kannst du im Menü eine eigene Audiodatei von deinem Gerät wählen. Sie läuft in Schleife und wird nur lokal im Browser (IndexedDB) gespeichert, nicht hochgeladen. Effekte und Musik lassen sich getrennt schalten, im Spiel schaltet das Lautsprecher-Symbol alles stumm. Auf dem iPhone muss der Stummschalter an der Seite aus sein.
+Alle Effektklänge entstehen live im Browser über die Web Audio API, es gibt keine Audiodateien im Repository. Als Hintergrundmusik kannst du im Menü eine eigene Audiodatei von deinem Gerät wählen, am besten MP3. Außerdem gehen M4A/AAC, WAV, AIFF, FLAC, OGG, Opus, WebM sowie die Tonspur von MP4- und MOV-Videos. Was der Browser nicht direkt abspielt, dekodiert die App selbst; AIFF liest sie mit einem eigenen Parser. Kopiergeschützte Dateien (Apple Music, Spotify) gehen nicht. Sie läuft in Schleife und wird nur lokal im Browser (IndexedDB) gespeichert, nicht hochgeladen. Effekte und Musik lassen sich getrennt schalten, im Spiel schaltet das Lautsprecher-Symbol alles stumm. Auf dem iPhone muss der Stummschalter an der Seite aus sein.
 
 ## Technik
 

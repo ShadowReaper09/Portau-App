@@ -626,7 +626,21 @@
     set(k, v) { return this.run('readwrite', (s) => s.put(v, k)); },
     del(k) { return this.run('readwrite', (s) => s.delete(k)); }
   };
-  let musicName = '';
+  let musicName = '', musicExt = '';
+  const DEFAULT_NOTE = 'Wähle einen Song von deinem Handy, am besten MP3. Er läuft in Schleife und bleibt nur auf diesem Gerät.';
+  function setMusicNote(text, kind) {
+    const n = $('#music-note');
+    n.textContent = text || DEFAULT_NOTE;
+    $('#music-box').classList.toggle('err', kind === 'err');
+    $('#music-box').classList.toggle('warn', kind === 'warn');
+  }
+  if (window.Sfx) Sfx.onMusicStatus((st, info) => {
+    if (st === 'error' && info === 'alac') setMusicNote('Apple Lossless (ALAC) kann dieser Browser nicht abspielen. Auf dem iPhone klappt es, sonst den Song als MP3 speichern.', 'err');
+    else if (st === 'error' && info === 'broken') setMusicNote('Diese Datei lässt sich nicht abspielen. Sie ist beschädigt oder kopiergeschützt (z. B. aus Apple Music oder Spotify). Nimm eine ungeschützte MP3.', 'err');
+    else if (st === 'error') setMusicNote(`Dein Handy kann dieses Format${musicExt ? ' (' + musicExt + ')' : ''} nicht abspielen. Wandle den Song in MP3 um, das läuft überall.`, 'err');
+    else if (st === 'loading' && musicName) setMusicNote('Song wird geladen …', 'warn');
+    else setMusicNote('', '');
+  });
   function renderMusic() {
     $('#music-name').textContent = musicName || 'Musikdatei wählen';
     $('#music-clear').hidden = !musicName;
@@ -636,7 +650,7 @@
   async function loadStoredMusic() {
     try {
       const m = await idb.get('music');
-      if (m && m.blob) { musicName = m.name; window.Sfx && Sfx.setMusicSource(m.blob); }
+      if (m && m.blob) { musicName = m.name; musicExt = m.ext || ''; window.Sfx && Sfx.setMusicSource(m.blob); }
     } catch { /* privater Modus o. ä. */ }
     renderMusic(); applySound();
   }
@@ -741,10 +755,14 @@
     e.target.value = '';
     if (!f) return;
     musicName = f.name.replace(/\.[^.]+$/, '');
-    if (window.Sfx) { Sfx.unlock(); Sfx.setMusicSource(f); }
+    musicExt = (f.name.split('.').pop() || '').toUpperCase();
+    const blob = window.Sfx ? Sfx.normalizeMusic(f, f.name) : f;
     settings.music = true; settings.muted = false; store.set(SET_KEY, settings);
-    renderMusic(); renderMenu(); applySound();
-    try { await idb.set('music', { blob: f, name: musicName }); } catch { $('#music-note').textContent = 'Konnte nicht gespeichert werden, läuft nur bis zum Schließen.'; }
+    renderMusic(); renderMenu();
+    if (window.Sfx) { Sfx.unlock(); Sfx.setMusicSource(blob); }
+    applySound();
+    try { await idb.set('music', { blob, name: musicName, ext: musicExt }); }
+    catch { setMusicNote('Konnte nicht dauerhaft gespeichert werden. Der Song läuft bis zum Schließen der App.', 'warn'); }
   });
   $('#music-clear').addEventListener('click', async () => {
     musicName = ''; window.Sfx && Sfx.setMusicSource(null);
